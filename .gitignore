@@ -1,7 +1,10 @@
 __pycache__/
 *.py[cod]
 .DS_Store
+.idea/
 paper/*.aux
 paper/*.log
 paper/*.out
-
+transition_paper/*.aux
+transition_paper/*.log
+transition_paper/*.out

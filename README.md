@@ -40,3 +40,29 @@ The ablation file removes one governed process-reward admission check at a time:
 - memory admission
 - backtracking penalty
 - uncertainty quarantine
+
+## State-Transition Governance
+
+The state-transition experiment is separate from the process-reward experiment:
+
+```bash
+python3 -m governed_ttc.transitions --seeds 20 --tasks 250 --out transition_results
+```
+
+It writes:
+
+- `transition_results/summary.csv`
+- `transition_results/search_width_sweep.csv`
+- `transition_results/search_depth_sweep.csv`
+- `transition_results/transition_ablation.csv`
+- `transition_results/report.md`
+
+Policies:
+
+- `raw_process_reward`
+- `governed_reward_only`
+- `governed_transition_only`
+- `governed_reward_plus_transition`
+- `oracle_transition`
+
+This experiment tests the slogan: a branch is not expandable until its state transition is admitted.

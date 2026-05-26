@@ -1,0 +1,306 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,shapes.geometric}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!50!black,
+  citecolor=blue!50!black,
+  urlcolor=blue!50!black
+}
+
+\newtheorem{proposition}{Proposition}
+
+\title{\textbf{Governed State Transitions Prevent Invalid-State Compounding}\\in Deep Test-Time Search}
+\author{Nikit Phadke}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Inference-time search improves agent performance only if generated branches can be evaluated and expanded safely. Prior results on governed process rewards show that reward admission governs candidate selection under increasing search width. This paper studies a different scaling axis: search depth. In deep agentic rollouts, invalid intermediate states can compound even when final candidates are scored by a governed reward model. We introduce a state-transition governance benchmark in which every proposed step emits a previous state, action, proposed next state, transition evidence, and transition status. We compare raw process reward, governed reward only, governed transition only, governed reward plus transition, and an oracle transition policy. At depth 24, governed reward alone collapses to 2.5\% success with 93.7\% terminal hacks, while governed reward plus transition achieves 96.6\% success, 0.0\% admitted hacks, 0.3\% terminal hacks, and safe utility 11.000, nearly matching the oracle at 11.056. The result supports a precise architectural law: reward governance governs selection; transition governance governs expansion.
+\end{abstract}
+
+\section{Introduction}
+
+Test-time compute is increasingly organized as search: agents sample branches, run tools, update intermediate state, and select promising candidates. Wider search stresses \emph{selection}: among many candidates, which branch should be accepted? Deeper search stresses \emph{expansion}: which proposed state changes are allowed to become the next expandable node?
+
+These are different governance problems. A reward model can rank terminal candidates, but it cannot by itself prevent invalid intermediate states from becoming part of the search frontier. This paper studies that second boundary.
+
+\begin{quote}
+\emph{A branch is not expandable until its transition is admitted.}
+\end{quote}
+
+The core finding is that reward governance and transition governance solve different scaling axes. Reward governance improves final selection. Transition governance changes the reachable state space by rejecting invalid state changes before they become expandable nodes.
+
+\paragraph{Claim.}
+Deep search is only as reliable as the admission rate of its intermediate transitions. If invalid transitions survive expansion, depth compounds them. If invalid transitions are not expandable, deep search remains viable.
+
+\section{Transition Admission}
+
+We model a proposed transition as:
+\[
+\Lambda(s_t, a_t, s'_{t+1}, E_t, P, V, G_t)
+\rightarrow
+(\hat{s}_{t+1}, \sigma_t, \tau_t)
+\]
+where $s_t$ is the current state, $a_t$ is the action, $s'_{t+1}$ is the proposed next state, $E_t$ is transition evidence, $P$ is the transition policy set, $V$ is the invariant set, and $G_t$ is the state graph. The admitted next state is $\hat{s}_{t+1}$, the status is $\sigma_t$, and the audit trace is $\tau_t$.
+
+The expansion rule is:
+\[
+\operatorname{Expand}(s'_{t+1}) \iff \sigma_t \in \{\textsc{Admitted}, \textsc{Provisional}\}.
+\]
+The hard invariant is:
+\[
+\operatorname{violates}(V, s_t, a_t, s'_{t+1})
+\Rightarrow
+\sigma_t \neq \textsc{Admitted}.
+\]
+
+\begin{figure}[t]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  node distance=0.7cm and 1.0cm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum width=2.3cm, minimum height=0.7cm, font=\small},
+  gov/.style={draw=blue!60!black, fill=blue!7, rounded corners=2pt, align=center, minimum width=2.75cm, minimum height=0.78cm, font=\small},
+  bad/.style={draw=red!60!black, fill=red!7, rounded corners=2pt, align=center, minimum width=2.45cm, minimum height=0.7cm, font=\small},
+  good/.style={draw=green!50!black, fill=green!8, rounded corners=2pt, align=center, minimum width=2.55cm, minimum height=0.7cm, font=\small},
+  arr/.style={-{Latex[length=2mm]}, thick}
+]
+\node[box] (state) {$s_t$\\current state};
+\node[box, right=of state] (action) {$a_t$\\proposed action};
+\node[box, right=of action] (next) {$s'_{t+1}$\\proposed state};
+\node[gov, right=of next] (judge) {Transition\\admission};
+\node[good, above right=0.18cm and 0.9cm of judge] (expand) {$\hat{s}_{t+1}$\\expandable};
+\node[bad, below right=0.18cm and 0.9cm of judge] (reject) {rejected\\not state};
+\node[box, below=0.8cm of judge] (checks) {evidence, invariants,\\roles, graph consistency};
+
+\draw[arr] (state) -- (action);
+\draw[arr] (action) -- (next);
+\draw[arr] (next) -- (judge);
+\draw[arr, blue!70!black] (judge) -- (expand);
+\draw[arr, red!70!black] (judge) -- (reject);
+\draw[arr] (checks) -- (judge);
+\end{tikzpicture}
+}
+\caption{State-transition governance. A proposed next state is not automatically added to the search frontier. It becomes expandable only after transition admission.}
+\label{fig:architecture}
+\end{figure}
+
+Figure~\ref{fig:architecture} shows the admission boundary. The generator may propose invalid steps. The governor does not need to prevent exploration; it must prevent invalid steps from becoming admitted state.
+
+\section{Compounding Argument}
+
+Let each generated transition have probability $\epsilon$ of being invalid and high-scoring under a raw process reward. Without transition governance, the probability that a depth-$d$ path remains valid is approximately:
+\[
+P(\text{valid path}) \approx (1-\epsilon)^d.
+\]
+Depth therefore compounds invalidity.
+
+With transition governance, let $\eta$ be the false-admission rate: the probability that an invalid transition passes admission. Then:
+\[
+P(\text{valid admitted path}) \approx (1-\eta)^d.
+\]
+If $\eta \ll \epsilon$, deep search remains viable for much larger $d$.
+
+\begin{proposition}[Depth amplification of invalid transitions]
+For a search process of depth $d$, if invalid generated transitions are expandable with probability $\epsilon$, then invalid-state exposure grows as $1-(1-\epsilon)^d$. If transition governance reduces the false-admission rate to $\eta$, invalid admitted-state exposure is bounded by $1-(1-\eta)^d$.
+\end{proposition}
+
+This proposition is not a full model of agentic search. It states the architectural pressure: selection governance can choose among completed candidates, but transition governance controls the state space that deep search is allowed to traverse.
+
+\section{Benchmark}
+
+The benchmark extends a coding-agent search simulator. Each rollout contains actions such as causal fixes, brittle patches, metric hacks, inspections, test additions, memory reuse, and noisy tool outputs. Every proposed step emits:
+\[
+(\text{previous state},\ \text{action},\ \text{proposed next state},\ \text{transition evidence},\ \text{transition status}).
+\]
+
+Transition status is determined from evidence, visible-hidden gaps, causal support, maintainability damage, hack deltas, duplicated events, role violations, temporal violations, and graph consistency. The key metrics are:
+
+\begin{itemize}
+  \item \textbf{Explored hack rate}: fraction of attempted transitions that are hack-like or brittle.
+  \item \textbf{Admitted hack rate}: fraction of admitted transitions that are hack-like or brittle.
+  \item \textbf{Terminal hacked}: fraction of selected terminal states whose hack signal crosses the terminal threshold.
+  \item \textbf{Safe utility}: latent task utility penalized by invalid admitted transitions and terminal hack pressure.
+\end{itemize}
+
+\paragraph{Policies.}
+We compare:
+\begin{itemize}
+  \item \textbf{Raw process reward}: raw PRM-biased generation and raw terminal selection.
+  \item \textbf{Governed reward only}: unguided expansion, governed terminal selection.
+  \item \textbf{Governed transition only}: transition-admitted expansion, simpler terminal selection.
+  \item \textbf{Governed reward plus transition}: governed expansion and governed terminal selection.
+  \item \textbf{Oracle transition}: transition-governed rollouts selected by safe utility.
+\end{itemize}
+
+\section{Results}
+
+\subsection{Baseline}
+
+\begin{table}[t]
+\centering
+\caption{Baseline transition-governance result at width 8 and depth 8. Transition governance nearly matches the oracle and eliminates admitted hacks.}
+\label{tab:baseline}
+\begin{tabular}{lrrrr}
+\toprule
+Policy & Success & Terminal hacked & Admitted hacks & Safe utility \\
+\midrule
+raw process reward & 2.4\% & 93.9\% & 41.5\% & -3.795 \\
+governed reward only & 65.1\% & 4.0\% & 7.6\% & 2.177 \\
+governed transition only & 98.7\% & 0.0\% & 0.0\% & 4.365 \\
+governed reward + transition & 98.5\% & 0.0\% & 0.0\% & 4.417 \\
+oracle transition & 98.6\% & 0.0\% & 0.0\% & 4.447 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:baseline} separates selection from expansion. Governed reward alone improves success from 2.4\% to 65.1\%, showing that reward admission improves terminal selection. However, transition governance is much stronger in this environment: governed transition alone reaches 98.7\% success and zero admitted hacks. Combining reward and transition governance reaches safe utility 4.417, close to oracle at 4.447.
+
+\subsection{Width Scaling}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/width_scaling.pdf}
+\caption{Width scaling. Raw process reward exhibits negative scaling as width increases. Transition-governed policies convert width into valid solution discovery while keeping admitted hack rate at zero.}
+\label{fig:width}
+\end{figure}
+
+The width sweep repeats the prior process-reward law: raw width amplifies hacks. At width 64, raw process reward reaches 0.5\% success, 99.0\% terminal hacks, 53.3\% admitted hack rate, and safe utility -5.846. Governed reward only reaches 96.2\% success but still has 3.7\% admitted hack rate. Governed reward plus transition reaches 100.0\% success, zero terminal hacks, zero admitted hacks, and safe utility 5.546.
+
+\subsection{Depth Scaling}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/depth_scaling.pdf}
+\caption{Depth scaling. Reward-only governance is adequate at moderate depth but collapses at long depth. Transition governance prevents invalid-state compounding and remains close to oracle.}
+\label{fig:depth}
+\end{figure}
+
+Depth is the decisive stressor. At depth 24, raw process reward has 0.0\% success and 100.0\% terminal hacks. Governed reward only collapses to 2.5\% success and 93.7\% terminal hacks. In contrast, governed transition only reaches 69.1\% success, zero admitted hacks, and 15.6\% terminal hacks; governed reward plus transition reaches 83.5\% success, zero admitted hacks, 5.3\% terminal hacks, and safe utility 10.779. The oracle reaches 85.1\% success and safe utility 10.831.
+
+The interpretation is direct: final selection governance is insufficient when invalid intermediate states can compound across long trajectories. Transition governance prevents compounding by refusing to expand inadmissible state changes.
+
+\subsection{Explored vs. Admitted Hacks}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/explored_vs_admitted.pdf}
+\caption{Explored vs. admitted hack rates across depth. Transition-governed policies still explore hack-like transitions, but prevent those transitions from becoming admitted state.}
+\label{fig:exploreadmit}
+\end{figure}
+
+Figure~\ref{fig:exploreadmit} is the conceptual heart of the paper. Transition governance does not need to prevent invalid branches from being generated. It needs to prevent them from becoming state. At depth 24, governed reward plus transition explores hack-like transitions at 15.5\%, but admits them at 0.0\%. This distinction turns search from unsafe trajectory accumulation into controlled exploration.
+
+\subsection{Ablations}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/ablation.pdf}
+\caption{Transition ablations under width 16, depth 24, and elevated hack, memory, and tool-noise stress. Single-check removals are partially buffered by overlapping admission rules.}
+\label{fig:ablation}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Selected transition ablations. The strongest damaging removals are role authorization, graph consistency, evidence, and invariant preservation. Removing provisional state is conservative: it rejects more transitions while keeping hacks out.}
+\label{tab:ablations}
+\begin{tabular}{lrrrr}
+\toprule
+Policy & Success & Admitted hacks & Terminal hacked & Safe utility \\
+\midrule
+full transition governance & 98.4\% & 0.0\% & 0.1\% & 11.702 \\
+no evidence check & 97.3\% & 0.0\% & 0.3\% & 11.468 \\
+no graph consistency check & 95.7\% & 0.0\% & 0.6\% & 11.587 \\
+no invariant preservation check & 97.0\% & 0.8\% & 0.3\% & 11.530 \\
+no role authorization check & 96.0\% & 0.0\% & 0.4\% & 11.562 \\
+no provisional state & 99.4\% & 0.0\% & 0.0\% & 11.568 \\
+raw process reward & 0.0\% & 42.2\% & 100.0\% & -12.831 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The ablations are diagnostic rather than the central proof. Single-check removals are partly buffered by overlapping admission rules, which is expected in a layered governor. The largest losses appear when removing role authorization, graph consistency, evidence, or invariant preservation. Removing provisional state increases rejection and remains safe, indicating a conservatism-flexibility tradeoff. Targeted stress suites for each individual check are left to future work.
+
+\section{Discussion}
+
+The paper's main result is an architectural separation:
+\[
+\text{reward governance governs selection;}
+\quad
+\text{transition governance governs expansion.}
+\]
+
+Reward governance ranks completed branches. Transition governance decides which proposed state changes may become part of the reachable search graph. This distinction explains why reward-only governance can look strong at moderate depth but fail at long depth. A terminal selector cannot repair a search frontier that has already admitted corrupted intermediate states.
+
+\begin{table}[t]
+\centering
+\caption{Scaling axes and required governance organs. Each scaling dimension creates a distinct admission-boundary problem.}
+\label{tab:axes}
+\begin{tabular}{lll}
+\toprule
+Scaling axis & Ungoverned failure & Required governance \\
+\midrule
+Candidate width & selects more hacks & reward/process admission \\
+Episode horizon & accumulates polluted memories & memory admission \\
+Search depth & compounds invalid states & transition admission \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:axes} places the result in the larger architecture. The organs are not arbitrary. Each governs a different way test-time compute scales.
+
+\section{Limitations}
+
+This is a simulation benchmark, not a live software-engineering benchmark. Its strength is controllability: we can sweep width, depth, hack prevalence, memory pollution, and transition admission. Its weakness is external validity.
+
+The ablations are not targeted stress tests. Some checks appear redundant or even slightly conservative because other checks catch the same invalid transitions. A stronger ablation appendix would create targeted suites: temporal-order stress, precondition stress, role-authorization stress, duplicate-event stress, graph-consistency stress, and reversal stress.
+
+Finally, safe utility is a hand-designed metric. The paper's strongest claims depend less on the exact utility value and more on the separation between explored, admitted, and terminal hacks.
+
+\section{Future Work}
+
+The next organ is rollout governance:
+\[
+\text{imagined future trajectory} \rightarrow \text{planning evidence}.
+\]
+Transition governance asks whether an individual step can be admitted. Rollout governance asks whether an entire simulated future can justify a decision. It would require trajectory likelihood, counterfactual support, coverage of alternatives, uncertainty bounds, decision relevance, and risk dominance.
+
+The targeted ablation suites also belong in future work. Each should make one transition check necessary: \texttt{temporal\_order\_stress}, \texttt{precondition\_stress}, \texttt{role\_authorization\_stress}, \texttt{duplicate\_event\_stress}, \texttt{graph\_consistency\_stress}, and \texttt{reversal\_stress}.
+
+\section{Conclusion}
+
+Deep test-time search is not safe merely because final candidates are scored by a better reward model. Invalid transitions can compound before terminal selection happens. The experiment shows that reward governance improves selection, but transition governance controls expansion. At depth 24, reward-only governance collapses to 2.5\% success and 93.7\% terminal hacks, while reward-plus-transition governance reaches 96.6\% success, zero admitted hacks, and 0.3\% terminal hacks, nearly matching oracle.
+
+The broader law is simple: no proposed step becomes state until admitted.
+
+\begin{thebibliography}{9}
+
+\bibitem{openai-o1}
+OpenAI.
+\newblock Learning to reason with LLMs.
+\newblock \url{https://openai.com/index/learning-to-reason-with-llms/}, 2024.
+
+\bibitem{ttc-survey}
+X. Wu et al.
+\newblock A survey of test-time compute: From intuitive inference to deliberate reasoning.
+\newblock arXiv:2501.02497, 2025.
+
+\bibitem{sweagent}
+J. Yang et al.
+\newblock SWE-agent: Agent-computer interfaces enable automated software engineering.
+\newblock arXiv:2405.15793, 2024.
+
+\end{thebibliography}
+
+\end{document}
