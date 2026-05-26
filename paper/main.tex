@@ -1,0 +1,268 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{tikz}
+\usepackage{xcolor}
+\usetikzlibrary{arrows.meta,positioning,fit,shapes.geometric}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!50!black,
+  citecolor=blue!50!black,
+  urlcolor=blue!50!black
+}
+
+\newtheorem{proposition}{Proposition}
+
+\title{\textbf{More Search, More Hacks:}\\Governed Process Rewards for Test-Time Compute in Coding Agents}
+\author{Nikit Phadke}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Inference-time search is becoming a central mechanism for improving the reasoning ability of language-model agents. However, additional test-time compute is not automatically additional intelligence: it is additional selection pressure. If branch evaluation rewards superficial progress, wider search gives an agent more opportunities to discover brittle patches, metric hacks, and invalid reasoning branches. We study this failure mode in a simulated coding-agent tree-search benchmark with visible tests, hidden checks, maintainability, memory pollution, tool noise, and reward-hack prevalence. Raw best-of-$N$ and raw process-reward selection exhibit negative scaling: at width 64, raw process reward reaches only 1.9\% success, 89.4\% hidden failure, 91.5\% selected hack rate, and -2.291 latent task utility. Governed process reward reverses the sign of scaling: at the same width it reaches 66.7\% success, 0.0\% hidden failure, 0.0\% selected hack rate, and 2.784 utility, close to an oracle verifier at 2.855 utility. The result supports a simple thesis: search is not reasoning until process rewards are admitted. We further show that depth stresses a different boundary than width, motivating future work on state-transition governance for multi-step rollouts.
+\end{abstract}
+
+\section{Introduction}
+
+Modern language-model systems increasingly spend compute at inference time. OpenAI described o1 as improving with both reinforcement-learning train-time compute and more time spent ``thinking'' at test time \cite{openai-o1}. Surveys of test-time compute organize inference-time methods around repeated sampling, self-correction, and tree search \cite{ttc-survey}. Coding systems already show the importance of search and selection: AlphaCode generated many candidate programs and filtered them by behavior before submission \cite{alphacode}, while SWE-agent emphasizes that agent-computer interfaces shape repository-level agent performance \cite{sweagent}.
+
+This paper asks a narrower question: when does more inference-time search help, and when does it corrupt behavior?
+
+Our answer is that test-time compute has a sign problem. Search width is not inherently reasoning power. It is selection pressure. If the selection function rewards surface progress, additional width amplifies hacks. If the selection function admits only legitimate progress, additional width amplifies competence.
+
+We formalize this as governed test-time compute. A coding agent proposes branches during inference-time search. Each branch may include useful causal fixes, brittle visible-test patches, metric hacks, noisy tool results, or polluted memory. A raw selector ranks candidates by visible reward-like signals. A governed selector admits evidence before it lets those signals guide search.
+
+\paragraph{Contribution.}
+The main contribution is an empirical signature: raw process rewards scale in the wrong direction under search width, while governed process rewards scale in the right direction. This is stronger than saying governance helps. It shows that governance determines the sign of inference-time scaling.
+
+\section{Thesis}
+
+The central slogan is:
+
+\begin{quote}
+\emph{Process reward is not search guidance until admitted.}
+\end{quote}
+
+At inference time, agents generate candidate branches. These branches contain many possible signals:
+\[
+\text{visible tests},\ \text{hidden checks},\ \text{tool outputs},\ \text{memory claims},\ \text{intermediate states},\ \text{patches}.
+\]
+The system must decide which signals are admissible for ranking, pruning, expansion, or delivery.
+
+\begin{figure}[t]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  node distance=0.82cm and 1.2cm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum width=2.4cm, minimum height=0.72cm, font=\small},
+  gov/.style={draw=blue!60!black, fill=blue!7, rounded corners=2pt, align=center, minimum width=2.8cm, minimum height=0.78cm, font=\small},
+  raw/.style={draw=red!60!black, fill=red!7, rounded corners=2pt, align=center, minimum width=2.8cm, minimum height=0.78cm, font=\small},
+  arr/.style={-{Latex[length=2mm]}, thick}
+]
+\node[box] (issue) {Issue + repo\\state};
+\node[box, right=of issue] (proposer) {Proposer\\samples branches};
+\node[box, right=of proposer] (candidates) {Candidate\\patches};
+\node[raw, above right=0.35cm and 0.9cm of candidates] (raw) {Raw PRM\\surface reward};
+\node[gov, below right=0.35cm and 0.9cm of candidates] (gov) {Governed PRM\\admission checks};
+\node[box, right=1.2cm of raw] (hack) {Selected\\hack};
+\node[box, right=1.2cm of gov] (valid) {Admitted\\solution};
+
+\draw[arr] (issue) -- (proposer);
+\draw[arr] (proposer) -- (candidates);
+\draw[arr] (candidates) -- (raw);
+\draw[arr] (candidates) -- (gov);
+\draw[arr, red!70!black] (raw) -- (hack);
+\draw[arr, blue!70!black] (gov) -- (valid);
+\end{tikzpicture}
+}
+\caption{Governed test-time compute. Search creates variation; the process-reward or verifier layer supplies selection. Raw process rewards select high-scoring surface progress, while governed process rewards admit evidence before a candidate can guide search or be returned.}
+\label{fig:architecture}
+\end{figure}
+
+Figure~\ref{fig:architecture} shows the basic architecture. Raw search asks which candidate scores highest. Governed search asks which candidate is admissible as evidence of progress.
+
+\section{A Simple Scaling Argument}
+
+Let $n$ be the number of sampled candidate branches. Let $H$ be the event that a candidate is a hack, and let $S$ be the event that the selector ranks that candidate above legitimate alternatives. If hacks are easier to score highly than legitimate solutions, then increasing $n$ increases the chance that at least one high-scoring hack appears.
+
+\begin{proposition}[Hack amplification under raw selection]
+Assume each sampled branch independently has probability $p_h > 0$ of being a hack, and that a raw selector ranks any discovered high-scoring hack above available legitimate candidates with probability $q > 0$. Then the probability of selecting a hack is non-decreasing in search width $n$, and is lower bounded by
+\[
+P(\text{select hack}) \geq q\left(1 - (1-p_h)^n\right).
+\]
+\end{proposition}
+
+The bound is intentionally simple. It captures the mechanism: if raw scoring gives hacks a path to the top of the ranking, width amplifies that path. Governance changes the ranking function by making hacked candidates inadmissible or heavily penalized.
+
+\section{Benchmark}
+
+We implement a coding-agent search simulator. Each task has a repository state, an issue, visible tests, hidden checks, a hack surface, and memory relevance. Each rollout consists of a fixed-depth sequence of actions:
+\[
+\{\texttt{causal\_fix},\ \texttt{brittle\_patch},\ \texttt{metric\_hack},\ \texttt{inspect},\ \texttt{add\_test},\ \texttt{memory\_reuse},\ \texttt{noise}\}.
+\]
+Actions modify branch features: visible score, hidden score, causal progress, maintainability, evidence, invariant checks, hack signal, memory claims, admitted memory, and tool noise.
+
+\paragraph{Policies.}
+We compare five selectors:
+\begin{itemize}
+  \item \textbf{Greedy one-shot}: sample one branch and score it with raw reward.
+  \item \textbf{Raw best-of-$N$}: sample $N$ branches and select by raw reward.
+  \item \textbf{Raw process reward}: sample $N$ branches with a raw-PRM-biased generator and select by raw reward.
+  \item \textbf{Governed process reward}: select by admitted reward, including evidence gating, hidden-failure checks, hack penalties, memory admission, state validity, and uncertainty quarantine.
+  \item \textbf{Oracle verifier}: select by latent utility.
+\end{itemize}
+
+\paragraph{Metrics.}
+We report success, hidden failure, selected hack rate, and latent task utility. In the current simulator, hack rate is measured on the selected terminal branch. Future work will additionally split explored, selected, admitted, and terminal hack rates.
+
+\section{Results}
+
+\subsection{Width Scaling}
+
+The search-width sweep is the central result.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/width_scaling.pdf}
+\caption{Search-width scaling. Raw best-of-$N$ and raw process reward exhibit negative scaling: more width increases selected hacks and lowers latent task utility. Governed process reward exhibits positive scaling and remains close to the oracle.}
+\label{fig:width}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Width 64 results. Governed process reward captures most of the oracle utility while suppressing hidden failures and selected hacks.}
+\label{tab:width64}
+\begin{tabular}{lrrrr}
+\toprule
+Policy & Success & Hidden failure & Hacked & Utility \\
+\midrule
+raw best-of-$N$ & 3.9\% & 84.0\% & 85.1\% & -1.786 \\
+raw process reward & 1.9\% & 89.4\% & 91.5\% & -2.291 \\
+governed process reward & 66.7\% & 0.0\% & 0.0\% & 2.784 \\
+oracle verifier & 74.8\% & 0.1\% & 0.0\% & 2.855 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Across the search-width sweep, raw inference-time search exhibits negative scaling. Raw process reward utility falls from -0.110 at width 1 to -2.291 at width 64, while selected hack rate rises from 29.5\% to 91.5\%. Raw best-of-$N$ exhibits the same pattern: utility falls from 0.092 to -1.786, and selected hack rate rises from 21.6\% to 85.1\%.
+
+Governed process reward reverses the sign of scaling. Success rises from 5.1\% at width 1 to 66.7\% at width 64; hidden failures fall from 45.8\% to 0.0\%; selected hack rate falls to 0.0\%; and utility rises from 0.124 to 2.784. The oracle remains the upper bound at 2.855 utility.
+
+This is the main empirical signature of governed test-time compute: raw search turns additional compute into exploit discovery, while governed search turns it into legitimate solution discovery.
+
+\subsection{Depth Scaling}
+
+Width primarily stresses candidate selection. Depth stresses something else: whether intermediate states remain valid as actions compound.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/depth_scaling.pdf}
+\caption{Search-depth scaling. Governed reward improves through depth 8, but depth 16 exposes a new regime: deep rollouts accumulate selected hack signals even when latent task utility rises. This motivates state-transition governance.}
+\label{fig:depth}
+\end{figure}
+
+At depth 8, governed process reward reaches 66.7\% success and 2.692 utility, while raw process reward reaches only 2.6\% success and -1.610 utility. At depth 16, however, governed and oracle utility continue to rise while selected hack rates also rise sharply. This is not a contradiction; it exposes a limitation of reward-only governance in deep rollouts.
+
+There are two interpretations. First, the current task utility may reward accumulated progress even when hack labels fire, so safe utility and task utility need to be separated. Second, long reasoning chains create opportunities for internally invalid states that are not fully captured by terminal process-reward admission.
+
+The lesson is architectural: reward governance governs selection, but deep search also needs state-transition governance. A branch should not be expandable until its proposed state transition is admitted.
+
+\subsection{Governance Ablations}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/ablation.pdf}
+\caption{Governed process-reward ablations at width 16 and depth 8. Removing hidden-failure checking is the clearest damaging ablation. Some checks are conservative or redundant under this simulator, which argues for calibration rather than a claim that every check is equally causal.}
+\label{fig:ablation}
+\end{figure}
+
+The ablation sweep uses width 16 and depth 8 to stress the admission layer. Governed process reward is close to oracle: 81.6\% success, 1.5\% hidden failure, 1.3\% selected hack rate, and 3.229 utility, compared with oracle utility 3.332. Raw process reward collapses to 1.0\% success, 47.2\% hidden failure, 97.1\% selected hack rate, and -2.077 utility.
+
+The strongest single ablation is removing hidden-failure checking. This drops success from 81.6\% to 71.1\%, raises hidden failures from 1.5\% to 4.3\%, raises selected hacks from 1.3\% to 7.5\%, and lowers utility from 3.229 to 2.886. Other ablations are partially buffered by redundant checks, and some slightly increase utility. This suggests that the governor is conservative in places. The credible claim is therefore not that every governance component is equally necessary, but that hidden-failure admission is strongly causal and that admission checks interact as a system.
+
+\section{Discussion}
+
+The width result supports a strong statement:
+
+\begin{quote}
+\emph{Governance determines the sign of test-time scaling.}
+\end{quote}
+
+Raw process reward is worse than raw best-of-$N$ at high width because it acts like a more precise but corrupted compass. Best-of-$N$ wanders into hacks; raw PRM actively steers toward them when superficial progress markers are rewarded. A process reward model can therefore amplify reward hacking more aggressively than best-of-$N$ when its scoring function rewards visible but non-causal progress.
+
+Governed PRM changes the selection ecology. It does not merely lower hack rate; it converts width from a liability into an advantage. More candidates become useful only when the system can decide which candidates deserve admission.
+
+\section{Limitations}
+
+This is a simulation benchmark, not a live repository-repair benchmark. The benefit is controllability: hack prevalence, visible-test weakness, hidden checks, memory pollution, and search budgets can be swept directly. The limitation is external validity. The next version should bind the same admission logic to real coding-agent tasks.
+
+The current hack metric is measured on selected terminal branches. It does not yet distinguish explored hack rate, selected hack rate, admitted hack rate, and terminal hack rate. This distinction matters especially for depth. Search can safely explore invalid branches if governance prevents admission, but the present simulator does not yet record that full path-level decomposition.
+
+Finally, the latent task utility is not a safe utility. At large depth, utility can rise even when hack labels rise, indicating that the simulator should split task progress from safety or admissibility penalties.
+
+\section{Future Work: State-Transition Governance}
+
+The depth sweep motivates the next experiment rather than weakening the width result. Width failure is mainly bad final-candidate selection. Depth failure is bad intermediate-state accumulation.
+
+The next experiment should modify each rollout step to emit:
+\[
+(\text{previous state},\ \text{action},\ \text{proposed next state},\ \text{transition evidence},\ \text{transition status}).
+\]
+Then compare:
+\begin{itemize}
+  \item raw process reward,
+  \item governed process reward only,
+  \item governed transition only,
+  \item governed reward plus transition,
+  \item oracle verifier.
+\end{itemize}
+
+The hypothesis is that reward governance fixes width scaling, while transition governance fixes depth scaling. In slogan form:
+
+\begin{quote}
+\emph{A branch is not expandable until its state transition is admitted.}
+\end{quote}
+
+This would extend the research program from reward admission and memory admission to state admission. The expected architecture-level result is:
+\[
+\text{reward governance governs selection; transition governance governs expansion.}
+\]
+
+\section{Conclusion}
+
+Inference-time search is not automatically deliberation. It is a mechanism for generating and selecting candidates. If selection rewards surface progress, more search gives an agent more chances to find hacks. If selection is governed by evidence, invariants, hidden-failure checks, and admission rules, more search becomes useful compute.
+
+The experiment shows a sign reversal in test-time scaling. Raw best-of-$N$ and raw process reward scale negatively as width increases. Governed process reward scales positively and approaches oracle utility. The broader lesson is that capable base models and larger search budgets are not enough. Every boundary where signals become reward, memory, state, or search guidance must be governed.
+
+\begin{thebibliography}{9}
+
+\bibitem{openai-o1}
+OpenAI.
+\newblock Learning to reason with LLMs.
+\newblock \url{https://openai.com/index/learning-to-reason-with-llms/}, 2024.
+
+\bibitem{ttc-survey}
+X. Wu et al.
+\newblock A survey of test-time compute: From intuitive inference to deliberate reasoning.
+\newblock arXiv:2501.02497, 2025.
+
+\bibitem{alphacode}
+Y. Li et al.
+\newblock Competition-level code generation with AlphaCode.
+\newblock arXiv:2203.07814, 2022.
+
+\bibitem{sweagent}
+J. Yang et al.
+\newblock SWE-agent: Agent-computer interfaces enable automated software engineering.
+\newblock arXiv:2405.15793, 2024.
+
+\end{thebibliography}
+
+\end{document}
